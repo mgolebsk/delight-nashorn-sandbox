@@ -1,7 +1,5 @@
 package delight.nashornsandbox.internal;
 
-import static delight.nashornsandbox.internal.NashornSandboxImpl.LOG;
-
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -64,18 +62,19 @@ public class ThreadMonitor {
 
 		// if maxMemory is larger than 100M, split heap memory count into 4 stage, and offset will be 2
 		// 4 stage count will lose accuracy, only works in large allowed heap memory allocation
-		// this could fix the mis-killing sub-thread behavior, which happened one or two time during about 3 Mill execution ( with thread reusing ).
-		if(maxMemory>1024*1024*100){
-			stageOffset=2;
+		// this could fix the mis-killing sub-thread behavior, which happened one or two time
+		// during about 3 Mill execution ( with thread reusing ).
+		if(maxMemory > 1024*1024*100){
+			stageOffset = 2;
 		}else {
-			stageOffset=0;
+			stageOffset = 0;
 		}
 		// ensure the ThreadMXBean is supported in the JVM
 		try {
 			threadBean = ManagementFactory.getThreadMXBean();
 			// ensure the ThreadMXBean is enabled for CPU time measurement
 			threadBean.setThreadCpuTimeEnabled(true);
-		} catch (UnsupportedOperationException ex) {
+		} catch (final UnsupportedOperationException ex) {
 			if(maxCPUTime > 0) {
 				throw new UnsupportedOperationException("JVM does not support thread CPU time measurement");
 			}
@@ -110,7 +109,9 @@ public class ThreadMonitor {
 				}
 				if (threadToMonitor == null) {
 					timedOutWaitingForThreadToMonitor = true;
-					throw new IllegalStateException("Executor thread not set after " + maxCPUTime / MILI_TO_NANO + " ms，usually this means the sub-thread not started properly");
+					throw new IllegalStateException("Executor thread not set after " +
+						maxCPUTime / MILI_TO_NANO + " ms，usually this means the " +
+						"sub-thread not started properly");
 				}
 			}
 
@@ -122,16 +123,16 @@ public class ThreadMonitor {
 			while (!stop.get()) {
 				final long runtime = getCPUTime() - startCPUTime;
 
-				long currentMemory = getCurrentMemory();
+				final long currentMemory = getCurrentMemory();
 				final long memory = currentMemory - stageMemory;
 
-				boolean stageExided = isStageMemoryExided(memory);
+				final boolean stageExided = isStageMemoryExided(memory);
 
 				if(stageExided){
-					//exceeded once , and record it
+					// exceeded once, and record it
 					memoryLimitExceededStage.incrementAndGet();
-					//start next stage counting
-					stageMemory=currentMemory;
+					// start next stage counting
+					stageMemory = currentMemory;
 				}
 
 				if (isCpuTimeExided(runtime) || isMemoryLimitExceeded()) {
@@ -139,29 +140,30 @@ public class ThreadMonitor {
 					cpuLimitExceeded.set(isCpuTimeExided(runtime));
 					threadToMonitor.interrupt();
 					synchronized (monitor) {
-						//wait less
-						monitor.wait(5);
+						// execution thread will notify monitor when JS script is finished
+						// let's wait enough to let him finish its job
+					    // 0.5sec to realy avoid Thread.stop() method call
+						monitor.wait(500);
 					}
 					if (stop.get()) {
 						return;
 					}
 					if (!scriptFinished.get()) {
+						// JS script don't want to finish nicely, we need to kill them
 						threadToMonitor.stop();
+						// thread is killed, nashorn engine is probably corrupted
+						// and should be discarded
 						scriptKilled.set(true);
 					}
 					return;
-				} else {
-
 				}
 				synchronized (monitor) {
 					long waitTime = getCheckInterval(runtime);
-
 					if (waitTime == 0) {
 						waitTime = 1;
 					}
 					monitor.wait(waitTime);
 				}
-
 			}
 		} catch (final Exception e) {
 			throw new RuntimeException(e);
@@ -239,7 +241,7 @@ public class ThreadMonitor {
 	}
 
 	public void scriptFinished() {
-		scriptFinished.set(false);
+		scriptFinished.set(true);
 	}
 
 	public boolean isCPULimitExceeded() {

@@ -1,12 +1,12 @@
 package delight.nashornsandbox.internal;
 
-import delight.nashornsandbox.NashornSandbox;
-import delight.nashornsandbox.SandboxScriptContext;
-import delight.nashornsandbox.SecuredJsCache;
-import delight.nashornsandbox.exceptions.ScriptCPUAbuseException;
-import delight.nashornsandbox.exceptions.ScriptMemoryAbuseException;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import java.io.Writer;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.script.Bindings;
 import javax.script.Compilable;
@@ -17,13 +17,14 @@ import javax.script.ScriptEngine;
 import javax.script.ScriptException;
 import javax.script.SimpleScriptContext;
 
-import java.io.Writer;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.util.Map;
-import java.util.Objects;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import delight.nashornsandbox.NashornSandbox;
+import delight.nashornsandbox.SandboxScriptContext;
+import delight.nashornsandbox.SecuredJsCache;
+import delight.nashornsandbox.exceptions.ScriptCPUAbuseException;
+import delight.nashornsandbox.exceptions.ScriptMemoryAbuseException;
 
 /**
  * Nashorn sandbox implementation.
@@ -88,18 +89,18 @@ public class NashornSandboxImpl implements NashornSandbox {
 		this(new String[0]);
 	}
 
-	public NashornSandboxImpl(String... params) {
+	public NashornSandboxImpl(final String... params) {
 		this(null, params);
 	}
 
-	public NashornSandboxImpl(ScriptEngine engine, String... params) {
-		for (String param : params) {
+	public NashornSandboxImpl(final ScriptEngine engine, final String... params) {
+		for (final String param : params) {
 			if (param.equals("--no-java")) {
 				throw new IllegalArgumentException(
 						"The engine parameter --no-java is not supported. Using it would interfere with the injected code to test for infinite loops.");
 			}
 		}
-		sandboxClassFilter = createSandboxClassFilter();
+		this.sandboxClassFilter = new JdkNashornClassFilter();
 		this.scriptEngine = engine == null
 				? createNashornScriptEngineFactory(params)
 				: engine;
@@ -108,16 +109,12 @@ public class NashornSandboxImpl implements NashornSandbox {
 		this.engineAsserted = new AtomicBoolean(false);
 	}
 
-	private SandboxClassFilter createSandboxClassFilter() {
-		return NashornDetection.createSandboxClassFilter();
-	}
-
-	public ScriptEngine createNashornScriptEngineFactory(String ... params) {
+	public ScriptEngine createNashornScriptEngineFactory(final String ... params) {
         try {
-			Object nashornScriptEngineFactory = NashornDetection.getNashornScriptEngineFactory();
-			Class<?> classFilterClass = NashornDetection.getClassFilterClass();
+			final Object nashornScriptEngineFactory = NashornDetection.getNashornScriptEngineFactory();
+			final Class<?> classFilterClass = NashornDetection.getClassFilterClass();
 
-			Method getScriptEngine = nashornScriptEngineFactory.getClass().getDeclaredMethod("getScriptEngine", String[].class, ClassLoader.class, classFilterClass);
+			final Method getScriptEngine = nashornScriptEngineFactory.getClass().getDeclaredMethod("getScriptEngine", String[].class, ClassLoader.class, classFilterClass);
             return (ScriptEngine) getScriptEngine.invoke(nashornScriptEngineFactory, params, this.getClass().getClassLoader(),
 					classFilterClass.cast(this.sandboxClassFilter));
         } catch (IllegalAccessException | InvocationTargetException | NoSuchMethodException e) {
@@ -141,7 +138,7 @@ public class NashornSandboxImpl implements NashornSandbox {
 	// protected bindings
 	private boolean engineBindingUnchanged() {
 		final Bindings current = scriptEngine.getBindings(ScriptContext.ENGINE_SCOPE);
-		for (Map.Entry<String, Object> e : cached.entrySet()) {
+		for (final Map.Entry<String, Object> e : cached.entrySet()) {
 			if (!current.containsKey(e.getKey()) || !Objects.equals(current.get(e.getKey()), e.getValue())) {
 				return false;
 			}
@@ -149,7 +146,7 @@ public class NashornSandboxImpl implements NashornSandbox {
 		return true;
 	}
 
-	private void produceSecureBindings(ScriptContext context) {
+	private void produceSecureBindings(final ScriptContext context) {
 		try {
 			final StringBuilder sb = new StringBuilder();
 			cached = context.getBindings(ScriptContext.ENGINE_SCOPE);
@@ -183,14 +180,14 @@ public class NashornSandboxImpl implements NashornSandbox {
 		}
 	}
 
-	protected void resetEngineBindings(ScriptContext context) {
+	protected void resetEngineBindings(final ScriptContext context) {
 		final Bindings bindings = createBindings();
 		sanitizeBindings(bindings);
 		bindings.putAll(cached);
 		context.setBindings(bindings, ScriptContext.ENGINE_SCOPE);
 	}
 
-	protected void sanitizeBindings(Bindings bindings) {
+	protected void sanitizeBindings(final Bindings bindings) {
 		if (!allowExitFunctions) {
 			bindings.remove("quit");
 			bindings.remove("exit");
@@ -209,12 +206,9 @@ public class NashornSandboxImpl implements NashornSandbox {
 		}
 	}
 
-
-
-	
 	@Override
   public SandboxScriptContext createScriptContext() {
-		ScriptContext context = new SimpleScriptContext();
+		final ScriptContext context = new SimpleScriptContext();
 		produceSecureBindings(context);
     return new SandboxScriptContext() {
 
@@ -222,7 +216,7 @@ public class NashornSandboxImpl implements NashornSandbox {
 			public ScriptContext getContext() {
 				return context;
 			}
-			
+
 		};
   }
 
@@ -232,12 +226,12 @@ public class NashornSandboxImpl implements NashornSandbox {
 	}
 
 	@Override
-	public Object eval(String js, Bindings bindings) throws ScriptCPUAbuseException, ScriptException {
+	public Object eval(final String js, final Bindings bindings) throws ScriptCPUAbuseException, ScriptException {
 		return eval(js, null, bindings);
 	}
 
 	@Override
-	public Object eval(String js, SandboxScriptContext scriptContext) throws ScriptCPUAbuseException, ScriptException {
+	public Object eval(final String js, final SandboxScriptContext scriptContext) throws ScriptCPUAbuseException, ScriptException {
 		return eval(js, scriptContext, null);
 	}
 
@@ -267,7 +261,7 @@ public class NashornSandboxImpl implements NashornSandbox {
 		return executeSandboxedOperation(op);
 	}
 
-	protected Bindings secureBindings(Bindings bindings) {
+	protected Bindings secureBindings(final Bindings bindings) {
 		if (bindings == null)
 			return null;
 
@@ -276,7 +270,7 @@ public class NashornSandboxImpl implements NashornSandbox {
 		return bindings;
 	}
 
-	protected Object executeSandboxedOperation(ScriptEngineOperation op)
+	protected Object executeSandboxedOperation(final ScriptEngineOperation op)
 			throws ScriptCPUAbuseException, ScriptException {
 		assertScriptEngine();
 		try {
@@ -307,7 +301,7 @@ public class NashornSandboxImpl implements NashornSandbox {
 		}
 	}
 
-	private JsEvaluator getEvaluator(ScriptEngineOperation op) {
+	private JsEvaluator getEvaluator(final ScriptEngineOperation op) {
 		return new JsEvaluator(scriptEngine, maxCPUTime, maxMemory, op);
 	}
 
@@ -461,42 +455,42 @@ public class NashornSandboxImpl implements NashornSandbox {
 
 	private Invocable getLazySandboxedInvocable() {
 		if (lazyInvocable == null) {
-			Invocable sandboxInvocable = new Invocable() {
+			final Invocable sandboxInvocable = new Invocable() {
 
 				@Override
-				public Object invokeMethod(Object thiz, String name, Object... args)
+				public Object invokeMethod(final Object thiz, final String name, final Object... args)
 						throws ScriptException, NoSuchMethodException {
-					InvokeOperation op = new InvokeOperation(thiz, name, args);
+					final InvokeOperation op = new InvokeOperation(thiz, name, args);
 					try {
 						return executeSandboxedOperation(op);
-					} catch (ScriptException e) {
+					} catch (final ScriptException e) {
 						throw e;
-					} catch (Exception e) {
+					} catch (final Exception e) {
 						throw new ScriptException(e);
 					}
 				}
 
 				@Override
-				public Object invokeFunction(String name, Object... args)
+				public Object invokeFunction(final String name, final Object... args)
 						throws ScriptException, NoSuchMethodException {
-					InvokeOperation op = new InvokeOperation(null, name, args);
+					final InvokeOperation op = new InvokeOperation(null, name, args);
 					try {
 						return executeSandboxedOperation(op);
-					} catch (ScriptException e) {
+					} catch (final ScriptException e) {
 						throw e;
-					} catch (Exception e) {
+					} catch (final Exception e) {
 						throw new ScriptException(e);
 					}
 				}
 
 				@Override
-				public <T> T getInterface(Object thiz, Class<T> clasz) {
+				public <T> T getInterface(final Object thiz, final Class<T> clasz) {
 					// TODO add proxy wrapper for proper sandboxing
 					throw new IllegalStateException("Not yet implemented");
 				}
 
 				@Override
-				public <T> T getInterface(Class<T> clasz) {
+				public <T> T getInterface(final Class<T> clasz) {
 					// TODO add proxy wrapper for proper sandboxing
 					throw new IllegalStateException("Not yet implemented");
 				}
@@ -507,7 +501,7 @@ public class NashornSandboxImpl implements NashornSandbox {
 	}
 
 	@Override
-	public void setScriptCache(SecuredJsCache cache) {
+	public void setScriptCache(final SecuredJsCache cache) {
 		this.suppliedCache = cache;
 	}
 
@@ -517,35 +511,35 @@ public class NashornSandboxImpl implements NashornSandbox {
 		assertScriptEngine();
 		final JsSanitizer sanitizer = getSanitizer();
 		final String securedJs = sanitizer.secureJs(js);
-		Compilable compilingEngine = (Compilable) this.scriptEngine;
-		CompiledScript compiledScript = compilingEngine.compile(securedJs);
+		final Compilable compilingEngine = (Compilable) this.scriptEngine;
+		final CompiledScript compiledScript = compilingEngine.compile(securedJs);
 		return compiledScript;
 	}
 
 	@Override
-	public Object eval(CompiledScript compiledScript) throws ScriptCPUAbuseException, ScriptException
+	public Object eval(final CompiledScript compiledScript) throws ScriptCPUAbuseException, ScriptException
 	{
 		return eval(compiledScript, null, null);
 	}
 
 	@Override
-	public Object eval(CompiledScript compiledScript, Bindings bindings) throws ScriptCPUAbuseException, ScriptException
+	public Object eval(final CompiledScript compiledScript, final Bindings bindings) throws ScriptCPUAbuseException, ScriptException
 	{
 		return eval(compiledScript, null, bindings);
 	}
 
 	@Override
-	public Object eval(CompiledScript compiledScript, ScriptContext scriptContext) throws ScriptCPUAbuseException, ScriptException
+	public Object eval(final CompiledScript compiledScript, final ScriptContext scriptContext) throws ScriptCPUAbuseException, ScriptException
 	{
 		return eval(compiledScript, scriptContext, null);
 	}
 
 	@Override
-	public Object eval(CompiledScript compiledScript, ScriptContext scriptContext, Bindings bindings) throws ScriptCPUAbuseException, ScriptException
+	public Object eval(final CompiledScript compiledScript, final ScriptContext scriptContext, final Bindings bindings) throws ScriptCPUAbuseException, ScriptException
 	{
 		assertScriptEngine();
 		final Bindings securedBindings = secureBindings(bindings);
-		EvaluateCompiledOperation op = new EvaluateCompiledOperation(compiledScript, scriptContext, securedBindings);
+		final EvaluateCompiledOperation op = new EvaluateCompiledOperation(compiledScript, scriptContext, securedBindings);
 		return executeSandboxedOperation(op);
 	}
 }

@@ -20,6 +20,7 @@ import javax.script.ScriptException;
 
 import delight.nashornsandbox.SecuredJsCache;
 import delight.nashornsandbox.exceptions.BracesException;
+import jdk.nashorn.api.scripting.ScriptObjectMirror;
 
 /**
  * JavaScript sanitizer. Check for loops and inserts function call which breaks
@@ -115,16 +116,16 @@ public class JsSanitizer {
 		this.allowNoBraces = allowBraces;
 		this.securedJsCache = createSecuredJsCache(maxPreparedStatements);
 		assertScriptEngine();
-        Object beautifHandler = getBeautifyHandler(scriptEngine);
-        this.jsBeautify = beautifierAsFunction(beautifHandler);
+		final Object beautifHandler = getBeautifyHandler(scriptEngine);
+		this.jsBeautify = beautifierAsFunction(beautifHandler);
 	}
 
-	JsSanitizer(final ScriptEngine scriptEngine, final boolean allowBraces, SecuredJsCache cache) {
+	JsSanitizer(final ScriptEngine scriptEngine, final boolean allowBraces, final SecuredJsCache cache) {
 		this.scriptEngine = scriptEngine;
 		this.allowNoBraces = allowBraces;
 		this.securedJsCache = cache;
 		assertScriptEngine();
-        Object beautifHandler = getBeautifyHandler(scriptEngine);
+        final Object beautifHandler = getBeautifyHandler(scriptEngine);
         this.jsBeautify = beautifierAsFunction(beautifHandler);
 	}
 
@@ -198,7 +199,7 @@ public class JsSanitizer {
 			return;
 		}
 
-		String withoutComments = RemoveComments.perform(beautifiedJs);
+		final String withoutComments = RemoveComments.perform(beautifiedJs);
 		for (final Pattern pattern : LACK_EXPECTED_BRACES) {
 			final Matcher matcher = pattern.matcher(withoutComments);
 			if (matcher.find()) {
@@ -211,9 +212,9 @@ public class JsSanitizer {
 					index--;
 				}
 
-				int singleParaCount = line.length() - line.replace("'", "").length();
-				int doubleParaCount = line.length() - line.replace("\"", "").length();
-				int commentParaCount = line.length() - line.replace("//", "").length();
+				final int singleParaCount = line.length() - line.replace("'", "").length();
+				final int doubleParaCount = line.length() - line.replace("\"", "").length();
+				final int commentParaCount = line.length() - line.replace("//", "").length();
 				if (singleParaCount % 2 != 0 || doubleParaCount % 2 != 0 || commentParaCount > 0) {
 					// for in string
 
@@ -262,11 +263,11 @@ public class JsSanitizer {
 		if (securedJsCache == null) {
 			return secureJsImpl(js);
 		}
-		ScriptException[] ex = new ScriptException[1];
-		String securedJs = securedJsCache.getOrCreate(js, allowNoBraces, ()->{
+		final ScriptException[] ex = new ScriptException[1];
+		final String securedJs = securedJsCache.getOrCreate(js, allowNoBraces, ()->{
 			try {
 				return secureJsImpl(js);
-			} catch (BracesException e) {
+			} catch (final BracesException e) {
 				ex[0] = e;
 				return null;
 			}
@@ -315,26 +316,18 @@ public class JsSanitizer {
 	}
 
 
-    @SuppressWarnings("unchecked")
-	private static Function<String, String> beautifierAsFunction(Object beautifyScript) {
-        if (NashornDetection.isJDKNashornScriptObjectMirror(beautifyScript)) {
+	@SuppressWarnings("unchecked")
+	private static Function<String, String> beautifierAsFunction(final Object beautifyScript) {
+		if (beautifyScript instanceof ScriptObjectMirror) {
 			return script -> {
-				jdk.nashorn.api.scripting.ScriptObjectMirror scriptObjectMirror = (jdk.nashorn.api.scripting.ScriptObjectMirror) beautifyScript;
+				final ScriptObjectMirror scriptObjectMirror = (ScriptObjectMirror) beautifyScript;
 				return (String) scriptObjectMirror.call("beautify", script, BEAUTIFY_OPTIONS);
 			};
-        }
-
-        if (NashornDetection.isStandaloneNashornScriptObjectMirror(beautifyScript)) {
-			return script -> {
-				org.openjdk.nashorn.api.scripting.ScriptObjectMirror scriptObjectMirror = (org.openjdk.nashorn.api.scripting.ScriptObjectMirror) beautifyScript;
-				return (String) scriptObjectMirror.call("beautify", script, BEAUTIFY_OPTIONS);
-			};
-        }
-
-        if (beautifyScript instanceof Function<?, ?>) {
-            return script -> (String) ((Function<Object[], Object>) beautifyScript).apply(new Object[]{script, BEAUTIFY_OPTIONS});
-        }
-
-        throw new RuntimeException("Unsupported handler type for jsBeautify: " + beautifyScript.getClass().getName());
+		}
+		if (beautifyScript instanceof Function<?, ?>) {
+			return script -> (String) ((Function<Object[], Object>) beautifyScript).apply(new Object[]{script, BEAUTIFY_OPTIONS});
+		}
+		throw new RuntimeException("Unsupported handler type for jsBeautify: " + beautifyScript.getClass().getName());
     }
+
 }
